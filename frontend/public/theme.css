@@ -1,0 +1,322 @@
+@font-face {
+  font-family: OmarchyMono;
+  src: url(fonts/JetBrainsMonoNerdFontMono-Regular.woff2) format('woff2');
+  font-display: swap;
+}
+* {
+  box-sizing: border-box;
+}
+@font-face {
+  font-family: Inter;
+  src: url(fonts/Inter.woff2) format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  --base: #131210;
+  --surface: #1c1b17;
+  --raised: #252420;
+  --line: rgba(255, 240, 200, 0.09);
+  --border: rgba(255, 240, 200, 0.15);
+  --ink: #f0ede5;
+  --muted: #a8a49a;
+  --accent: #22d3ee;
+  --button-ink: #082629;
+  --light: rgba(34, 211, 238, 0.12);
+  --dot: #48443d;
+  --board: #201f1b;
+  --active: #22d3ee;
+  --mono: OmarchyMono, monospace;
+  font:
+    16px/1.45 Inter,
+    Symbols,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--base);
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --base: #f6f4ef;
+  --surface: #fff;
+  --raised: #fbfaf7;
+  --line: rgba(20, 18, 30, 0.1);
+  --border: rgba(20, 18, 30, 0.18);
+  --ink: #18171c;
+  --muted: #5c5868;
+  --accent: #0c8aa3;
+  --active: #086f85;
+  --button-ink: white;
+  --light: rgba(12, 138, 163, 0.1);
+  --dot: #c6c2b9;
+  --board: #f0eee8;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-theme='system'] {
+    color-scheme: light;
+    --base: #f6f4ef;
+    --surface: #fff;
+    --raised: #fbfaf7;
+    --line: rgba(20, 18, 30, 0.1);
+    --border: rgba(20, 18, 30, 0.18);
+    --ink: #18171c;
+    --muted: #5c5868;
+    --accent: #0c8aa3;
+    --active: #086f85;
+    --button-ink: white;
+    --light: rgba(12, 138, 163, 0.1);
+    --dot: #c6c2b9;
+    --board: #f0eee8;
+  }
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+button,
+select,
+input[type='checkbox'] {
+  cursor: pointer;
+}
+button,
+.seg,
+select,
+input[type='text'] {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  min-width: 0;
+}
+button,
+.seg,
+.row,
+.title,
+.actions,
+.device,
+.bar,
+.brand,
+nav,
+.top,
+.bottom,
+.toggle,
+.extras,
+#swatches,
+[data-i] {
+  display: flex;
+  align-items: center;
+}
+button {
+  height: 41px;
+  padding: 0 15px;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.925rem;
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    box-shadow 0.15s;
+}
+button:hover:not(:disabled) {
+  background: var(--light);
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+button.plain,
+nav button {
+  background: none;
+  border: none;
+  padding: 0 10px;
+}
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 3px solid #22d3ee77;
+  outline-offset: 2px;
+}
+svg {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  stroke-width: 1.9;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wrap {
+  width: min(1120px, 92%);
+  margin: auto;
+}
+header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.bar {
+  height: 68px;
+  gap: 56px;
+}
+.brand {
+  text-decoration: none;
+  color: var(--ink);
+  gap: 9px;
+  font-size: 1.53rem;
+  letter-spacing: -1px;
+  font-weight: 680;
+}
+nav {
+  height: 100%;
+  gap: 30px;
+}
+nav button {
+  height: 100%;
+  padding: 0 3px;
+  color: var(--muted);
+  border-radius: 0;
+  position: relative;
+  font-size: 0.97rem;
+}
+nav button.selected {
+  color: var(--active);
+}
+nav button.selected:after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  background: var(--active);
+  border-radius: 3px 3px 0 0;
+}
+#help {
+  margin-left: auto;
+  color: var(--muted);
+}
+.title,
+.row,
+.top,
+.bottom {
+  justify-content: space-between;
+}
+.title {
+  padding: 36px 0 24px;
+}
+h1 {
+  font-size: clamp(1.6rem, 2.4vw, 1.9rem);
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+}
+h2 {
+  font-size: 1.2rem;
+  letter-spacing: -0.03em;
+}
+.actions {
+  gap: 1px;
+}
+.divider {
+  height: 22px;
+  border-right: 1px solid var(--line);
+  margin: 0 7px;
+}
+#save {
+  margin-left: 10px;
+  display: inline-block;
+}
+#save svg {
+  vertical-align: middle;
+  margin: -3px 8px 0 0;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 328px;
+  gap: 22px;
+  align-items: stretch;
+  margin-bottom: 32px;
+}
+.card,
+dialog {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow:
+    0 2px 4px #172f4306,
+    0 1px 2px #172f4303;
+}
+:root[data-visual-style='monochrome'] {
+  --base: #0b0b0b;
+  --surface: #141414;
+  --raised: #202020;
+  --line: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.14);
+  --ink: #f5f5f5;
+  --muted: #a3a3a3;
+  --accent: #fff;
+  --active: #fff;
+  --light: rgba(255, 255, 255, 0.1);
+  --button-ink: #0a0a0a;
+  --board: #1c1c1c;
+  --dot: #444;
+  --mono-filter: none;
+}
+:root[data-visual-style='monochrome'][data-theme='light'] {
+  --base: #f5f5f5;
+  --surface: #fff;
+  --raised: #eaeaea;
+  --line: rgba(0, 0, 0, 0.08);
+  --border: rgba(0, 0, 0, 0.15);
+  --ink: #0a0a0a;
+  --muted: #525252;
+  --accent: #0a0a0a;
+  --active: #0a0a0a;
+  --light: rgba(0, 0, 0, 0.07);
+  --button-ink: #fff;
+  --board: #eee;
+  --dot: #bbb;
+  --mono-filter: brightness(0);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-visual-style='monochrome'][data-theme='system'] {
+    --base: #f5f5f5;
+    --surface: #fff;
+    --raised: #eaeaea;
+    --line: rgba(0, 0, 0, 0.08);
+    --border: rgba(0, 0, 0, 0.15);
+    --ink: #0a0a0a;
+    --muted: #525252;
+    --accent: #0a0a0a;
+    --active: #0a0a0a;
+    --light: rgba(0, 0, 0, 0.07);
+    --button-ink: #fff;
+    --board: #eee;
+    --dot: #bbb;
+    --mono-filter: brightness(0);
+  }
+}
+[data-visual-style='monochrome'] .brand img {
+  filter: var(--mono-filter);
+}
+[data-visual-style='monochrome'] .device img {
+  filter: grayscale(1);
+}
+[data-visual-style='monochrome'] :focus-visible {
+  outline-color: var(--muted);
+}
+[data-visual-style='monochrome'] .toggle input:not(:checked) {
+  background: #888;
+}
+

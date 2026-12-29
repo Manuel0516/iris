@@ -1,0 +1,19 @@
+services:
+  iris:
+    build: .
+    user: "${IRIS_UID:-1000}:${IRIS_GID:-1000}"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8060:8060"
+    volumes:
+      - type: bind
+        source: ${IRIS_LIBRARY:-./data}
+        target: /data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8060/api/v1/camera/status')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    stop_grace_period: 25s
