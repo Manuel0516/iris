@@ -2,7 +2,118 @@
   import { onMount, tick } from "svelte";
   import { call, root, subscribe, type Settings, type Status } from "./api";
   import { render } from "./monitor";
+  import { wireless, type Remote } from "./api";
+  import Properties from "./Properties.svelte";
+  import Originals from "./Originals.svelte";
+  let remote = $state<Remote | null>(null),
+    wireError = $state("");
   let camera = $state<Status | null>(null);
+  let radio = $derived(!!remote);
+  let wifi = $derived(!!camera && remote?.mode === "wifi");
+  let controls = $derived(remote?.device.controls ?? []);
+  async function send(op: string, body?: Record<string, number>) {
+    if (pending) return;
+    pending = true;
+    wireError = "";
+    try {
+      remote = await wireless(op, body);
+      if (op === "set") notice("Setting confirmed");
+      if (["photo", "movie", "af"].includes(op))
+        notice("Command sent · check camera status");
+    } catch (e) {
+      wireError = (e as Error).message;
+    } finally {
+      pending = false;
+    }
+  }
+  import Audio from "./Audio.svelte";
+  import { parseCube } from "./lut";
+  import type { Aids } from "./monitor";
+  let section = $state("Exposure"),
+    cubeName = $state(""),
+    aspect = $state("Off");
+  let lut = $state.raw<Aids["cube"]>();
+  let aids = $state<Aids>({
+    amount: 100,
+    bypass: false,
+    threshold: 92,
+    sensitivity: 6,
+    zoom: 1,
+    fx: 50,
+    fy: 50,
+  });
+  const groups: Record<string, string[]> = {
+    Exposure: ["Aperture", "Shutter", "ISO", "White balance", "EV", "Focus"],
+    Focus: [
+      "Focus",
+      "AF area",
+      "Focus plane",
+      "Transition speed",
+      "Shift sensitivity",
+    ],
+    Colour: [
+      "Picture profile",
+      "Saturation",
+      "Contrast",
+      "Black level",
+      "Detail",
+      "Tint",
+    ],
+  };
+  const area = $derived(camera?.settings["AF area"] || "Wide");
+  const movable = $derived(
+    camera?.settings.Focus === "Auto" && !["Wide", "Centre"].includes(area),
+  );
+  const targetX = $derived(movable ? Number(camera?.settings["Target X"]) : 50);
+  const targetY = $derived(
+    movable
+      ? Number(camera?.settings["Target Y"])
+      : camera?.settings.Focus === "Manual"
+        ? Number(camera.settings["Focus plane"])
+        : 50,
+  );
+  const ratio = $derived(
+    aspect === "Off"
+      ? 1
+      : +aspect.split(":")[0] / +aspect.split(":")[1] / (16 / 9),
+  );
+  const marker = $derived(
+    (
+      {
+        "Spot S": 4,
+        "Spot M": 8,
+        "Spot L": 13,
+        Zone: 30,
+        Centre: 10,
+      } as Record<string, number>
+    )[area] || 0,
+  );
+  function point(e: MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = (e.clientX - rect.x) / rect.width;
+    run("camera/settings", {
+      "Target X": String(
+        Math.round((tools.includes("Mirror") ? 1 - x : x) * 100),
+      ),
+      "Target Y": String(
+        Math.round(((e.clientY - rect.y) / rect.height) * 100),
+      ),
+    });
+  }
+  function enable(tool: string) {
+    if (!tools.includes(tool)) toggle(tool);
+  }
+  async function loadCube(file?: File) {
+    if (!file) return;
+    try {
+      if (file.size > 20 * 1024 * 1024) throw Error("LUT exceeds 20 MB");
+      lut = parseCube(await file.text());
+      cubeName = file.name;
+      aids.bypass = false;
+    } catch (e) {
+      notice((e as Error).message);
+    }
+  }
   let page = $state("Monitor"),
     panel = $state(true),
     immersive = $state(false),
@@ -35,7 +146,7 @@
     ["B&W", ""],
   ];
   const pad = (n: number) => String(n).padStart(2, "0");
-  let connected = $derived(!!camera?.connected);
+  let connected = $derived(radio ? wifi : !!camera?.connected);
   let time = $derived(camera?.elapsed ?? 0);
   let mono = $derived(style === "monochrome");
   function notice(text: string) {
@@ -142,11 +253,13 @@
       e.metaKey ||
       e.repeat ||
       !connected ||
+      e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLSelectElement
     )
       return;
     if (e.key === "f") immersive = !immersive;
     if (e.key === "g") toggle("Grid");
+    if (radio) return;
     if (e.key === "c") run("capture");
     if (e.key === "r" && camera?.canRecord && !camera.busy) record();
   }
@@ -155,9 +268,19 @@
       presets = JSON.parse(localStorage.getItem("iris-presets") || "[]");
     } catch {}
     const unsubscribe = subscribe((s) => {
+      if (!s && remote)
+        remote = {
+          ...remote,
+          mode: "offline",
+          device: {},
+          fields: [],
+          error: "Lost contact with Iris. Reconnecting…",
+        };
       if (s?.error && s.error !== camera?.error) notice(s.error);
       if (page === "Library" && camera?.busy && s && !s.busy)
         navigate("Library");
+      if (!remote && s?.remote) section = "Camera";
+      if (s?.remote !== undefined) remote = s.remote;
       camera = s;
     });
     const draw = setInterval(() => {
@@ -168,7 +291,12 @@
         page === "Monitor" &&
         !document.hidden
       )
-        render(video, canvas, chart, tools, rgb, mono);
+        render(video, canvas, chart, tools, rgb, mono, {
+          ...aids,
+          cube: lut,
+          fx: targetX,
+          fy: targetY,
+        });
     }, 1000 / 12);
     const recover = setInterval(() => {
       if (streamError && connected) {
@@ -197,7 +325,7 @@
         />Iris
       </button>
       <nav>
-        {#each [["Monitor", ""], ["Presets", ""], ["Library", ""]] as [tab, icon]}
+        {#each [["Monitor", ""], ["Presets", ""], ["Originals", ""], ["Library", ""]] as [tab, icon]}
           <button
             class={[{ selected: page === tab }]}
             onclick={() => navigate(tab)}
@@ -232,10 +360,16 @@
     <div class="title">
       <div class="line">
         <h1>
-          {page === "Monitor" ? (camera?.name ?? "Virtual camera") : page}
+          {page === "Monitor"
+            ? radio
+              ? "Sony ZV-E10"
+              : (camera?.name ?? "Virtual camera")
+            : page}
         </h1>
         {#if page === "Monitor"}<span class={["status", { live: connected }]}>
-            <b></b>{connected
+            <b></b>{connected ||
+            remote?.mode === "card" ||
+            remote?.mode === "ble"
               ? "Connected"
               : camera
                 ? "Disconnected"
@@ -244,7 +378,10 @@
       </div>
       {#if page === "Monitor" && camera}
         <div class="line telemetry">
-          <span title="Simulated battery"><i></i> {camera.battery}%</span>
+          {#if !radio}<span title="Simulated battery">
+              <i></i>
+              {camera.battery}%
+            </span>{/if}
           <span title="Free space on server">
             <i></i>
             {(camera.free / 1e9).toFixed(1)} GB
@@ -260,7 +397,7 @@
           </button>
         </div>
       {:else if page === "Presets"}<button
-          disabled={!connected}
+          disabled={!connected || radio}
           onclick={() => show("Save preset")}
         >
           + Save current
@@ -270,6 +407,34 @@
         </button>{/if}
     </div>
   {/if}
+  {#if remote && page === "Monitor" && !immersive}
+    <div class="radio card">
+      <span>
+        {remote.mode === "offline"
+          ? "Choose a wireless connection"
+          : remote.device.model + " · " + remote.mode.toUpperCase()}
+      </span>
+      {#if remote.mode === "offline"}
+        {#if remote.wifi}<button
+            disabled={pending}
+            onclick={() => send("wifi")}
+          >
+            Connect Wi-Fi
+          </button>{/if}
+        {#if remote.ble}<button disabled={pending} onclick={() => send("ble")}>
+            Connect Bluetooth
+          </button>{/if}
+      {:else}<button
+          disabled={pending || remote.busy}
+          onclick={() => send("disconnect")}
+        >
+          Disconnect
+        </button>{/if}
+    </div>
+  {/if}
+  {#if wireError || remote?.error}<p class="problem" role="alert">
+      {wireError || remote?.error}
+    </p>{/if}
   {#if page === "Monitor"}
     <div class={["layout", { wide: !panel || immersive }]}>
       <section class="card viewer">
@@ -279,7 +444,9 @@
               <img
                 hidden
                 bind:this={video}
-                src={root + "liveview?v=" + retry}
+                src={root +
+                  (wifi ? "remote/liveview?v=" : "liveview?v=") +
+                  retry}
                 alt=""
                 onerror={() => (streamError = true)}
                 onload={() => (streamError = false)}
@@ -290,14 +457,54 @@
               width="960"
               height="540"
               bind:this={canvas}
-              aria-label="Virtual camera live view"
+              aria-label="Camera live view"
             ></canvas>
-            {#if streamError}<span class="loading">
+            {#if aspect !== "Off"}
+              <div
+                class="safe"
+                style:width={Math.min(1, ratio) * 100 + "%"}
+                style:height={Math.min(1, 1 / ratio) * 100 + "%"}
+              ></div>
+            {/if}
+            {#if camera?.settings.Focus === "Auto" && marker && aids.zoom === 1}
+              {#if movable}
+                <button
+                  aria-label="Set focus point"
+                  class="point"
+                  onclick={point}
+                ></button>
+              {/if}
+              <div
+                class="marker"
+                style:width={marker + "%"}
+                style:left={(tools.includes("Mirror")
+                  ? 100 - targetX
+                  : targetX) + "%"}
+                style:top={targetY + "%"}
+              ></div>
+            {/if}
+            {#if aids.zoom > 1 || (!aids.bypass && lut)}
+              <span class="aid-tag">
+                {aids.zoom > 1 ? aids.zoom + "× " : ""}{!aids.bypass && lut
+                  ? "LUT"
+                  : ""}
+              </span>
+            {/if}
+            {#if remote?.previewError}<span class="loading">
+                {remote.previewError}
+              </span>{:else if streamError}<span class="loading">
                 Reconnecting live view…
               </span>{/if}
             {#if tools.includes("Grid")}<div class="grid"></div>{/if}
             {#if tools.includes("Centre")}<span class="centre">+</span>{/if}
-            {#if !immersive || camera?.recording}
+            {#if radio}
+              {#if !immersive}<div class="osd">
+                  <span>Wi-Fi · Preview</span>
+                  {#each remote?.fields.filter((f) => f.Code === 0xd21d) ?? [] as field}<span>
+                      Movie state · {field.Display}
+                    </span>{/each}
+                </div>{/if}
+            {:else if !immersive || camera?.recording}
               <div class="osd">
                 <span class={[{ recording: !!camera?.recording }]}>
                   {camera?.recording ? "● REC" : "● LIVE"}
@@ -309,7 +516,12 @@
             {/if}
           {:else}
             <div class="loading">
-              {#if camera}<button onclick={() => run("camera/connect")}>
+              {#if remote}{remote.mode === "ble"
+                  ? "Bluetooth · buttons only"
+                  : remote.mode === "card"
+                    ? "Open Originals to import files"
+                    : "Connect to PC Remote for live view"}
+              {:else if camera}<button onclick={() => run("camera/connect")}>
                   Connect virtual camera
                 </button>{:else}Connecting to Iris…{/if}
             </div>
@@ -338,30 +550,51 @@
           <button class="mobile" onclick={() => (drawer = true)}>
             <i></i> Controls
           </button>
-          <button
-            disabled={!connected || pending}
-            onclick={() => run("capture")}
-            title="Take photo (C)"
-          >
-            <i></i> Photo
-          </button>
-          <button
-            class={["primary", { stop: !!camera?.recording }]}
-            disabled={!connected ||
-              pending ||
-              camera?.busy ||
-              !camera?.canRecord}
-            onclick={record}
-            title={camera?.canRecord
-              ? "Record (R) · 5 minute clip limit"
-              : "FFmpeg required"}
-          >
-            <b></b>{camera?.busy
-              ? "Saving…"
-              : camera?.recording
-                ? "Stop"
-                : "Record"}
-          </button>
+          {#if remote}
+            <button
+              disabled={pending || !controls.includes(0xd2c1)}
+              onclick={() => send("af")}
+            >
+              AF
+            </button>
+            <button
+              disabled={pending || !controls.includes(0xd2c2)}
+              onclick={() => send("photo")}
+            >
+              Photo
+            </button>
+            <button
+              disabled={pending || !controls.includes(0xd2c8)}
+              onclick={() => send("movie")}
+            >
+              REC toggle
+            </button>
+          {:else}
+            <button
+              disabled={!connected || pending}
+              onclick={() => run("capture")}
+              title="Take photo (C)"
+            >
+              <i></i> Photo
+            </button>
+            <button
+              class={["primary", { stop: !!camera?.recording }]}
+              disabled={!connected ||
+                pending ||
+                camera?.busy ||
+                !camera?.canRecord}
+              onclick={record}
+              title={camera?.canRecord
+                ? "Record (R) · 5 minute clip limit"
+                : "FFmpeg required"}
+            >
+              <b></b>{camera?.busy
+                ? "Saving…"
+                : camera?.recording
+                  ? "Stop"
+                  : "Record"}
+            </button>
+          {/if}
         </div>
       </section>
       {#if (panel || drawer) && !immersive}
@@ -377,7 +610,7 @@
               class="plain"
               aria-label="Save preset"
               title="Save preset"
-              disabled={!connected}
+              disabled={!connected || radio}
               onclick={() => show("Save preset")}
             >
               <i></i>
@@ -391,47 +624,211 @@
             </button>
           </div>
           {#if camera}
-            <div class="settings">
-              {#each Object.entries(camera.choices) as [key, values]}
-                <label>
-                  {key}<select
-                    value={camera.settings[key]}
-                    disabled={!connected || pending}
-                    onchange={(e) =>
-                      run("camera/settings", { [key]: e.currentTarget.value })}
-                  >
-                    {#each values as value}<option {value}>
-                        {display(key, value)}
-                      </option>{/each}
-                  </select>
-                </label>
+            <div class="seg sections">
+              {#each radio ? ["Camera", "Colour", "Aids", "Audio"] : ["Exposure", "Focus", "Colour", "Aids", "Audio"] as tab}
+                <button
+                  class={{ enabled: section === tab }}
+                  aria-pressed={section === tab}
+                  onclick={() => (section = tab)}
+                >
+                  {tab}
+                </button>
               {/each}
             </div>
-            <div class="hist">
-              <div class="row">
-                <h2>Histogram</h2>
-                <div class="seg">
-                  {#each ["Luma", "RGB"] as mode}<button
-                      class={[{ enabled: rgb === (mode === "RGB") }]}
-                      onclick={() => (rgb = mode === "RGB")}
-                    >
-                      {mode}
-                    </button>{/each}
+            {#if section === "Audio"}
+              <Audio />
+            {:else}
+              {#if section === "Camera" && remote}
+                {#if remote.mode === "ble"}
+                  <p>
+                    Bluetooth button pulses · lens support varies. Set manual
+                    focus on the camera to use near/far.
+                  </p>
+                  <div class="settings">
+                    {#each [["near", "Focus near"], ["far", "Focus far"], ["wide", "Zoom out"], ["tele", "Zoom in"]] as [op, title]}
+                      <button disabled={pending} onclick={() => send(op)}>
+                        {title}
+                      </button>
+                    {/each}
+                  </div>
+                {:else if wifi}<Properties
+                    {remote}
+                    {send}
+                    {pending}
+                  />{:else}<p>
+                    Connect Wi-Fi to query settings. Bluetooth supports button
+                    commands only.
+                  </p>{/if}
+              {:else if section === "Focus"}
+                <p>
+                  Virtual depth follows frame height. Select a spot or zone and
+                  tap the image to move focus.
+                </p>
+              {:else if section === "Colour"}
+                {#if radio}<p>
+                    Use Camera for any reported profile setting. LUTs affect
+                    this viewer only.
+                  </p>{:else}<p>
+                    Simulated profiles affect virtual captures. These looks
+                    approximate contrast and saturation only.
+                  </p>{/if}
+              {/if}
+              {#if !radio && section !== "Aids" && groups[section]}
+                <div class="settings">
+                  {#each groups[section] as key}
+                    {#if camera.choices[key] && (key !== "Focus plane" || camera.settings.Focus === "Manual") && (!["AF area", "Transition speed", "Shift sensitivity"].includes(key) || camera.settings.Focus === "Auto")}
+                      <label
+                        class={{
+                          span:
+                            key === "Picture profile" || key === "Focus plane",
+                        }}
+                      >
+                        {key}
+                        {#if key === "Focus plane"}
+                          · {camera.settings[key]}%<input
+                            type="range"
+                            min="0"
+                            max="100"
+                            value={camera.settings[key]}
+                            onchange={(e) =>
+                              run("camera/settings", {
+                                [key]: e.currentTarget.value,
+                              })}
+                          />
+                        {:else}
+                          <select
+                            value={camera.settings[key]}
+                            disabled={!connected || pending}
+                            onchange={(e) =>
+                              run("camera/settings", {
+                                [key]: e.currentTarget.value,
+                              })}
+                          >
+                            {#each camera.choices[key] as value}<option {value}>
+                                {display(key, value)}
+                              </option>{/each}
+                          </select>
+                        {/if}
+                      </label>
+                    {/if}
+                  {/each}
                 </div>
+              {/if}
+              {#if section === "Colour"}
+                <div class="extras-panel">
+                  <label>
+                    Monitor LUT · preview only<input
+                      type="file"
+                      accept=".cube"
+                      onchange={(e) => loadCube(e.currentTarget.files?.[0])}
+                    />
+                  </label>
+                  {#if cubeName}
+                    <p>{cubeName}</p>
+                    <label>
+                      Strength · {aids.amount}%<input
+                        type="range"
+                        min="0"
+                        max="100"
+                        bind:value={aids.amount}
+                      />
+                    </label>
+                    <div class="line">
+                      <button
+                        class={{ enabled: aids.bypass }}
+                        onclick={() => (aids.bypass = !aids.bypass)}
+                      >
+                        {aids.bypass ? "Enable LUT" : "Bypass LUT"}
+                      </button>
+                      <button
+                        onclick={() => {
+                          lut = undefined;
+                          cubeName = "";
+                        }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  {/if}
+                </div>
+              {:else if section === "Focus" || section === "Aids"}
+                <div class="extras-panel">
+                  <label>
+                    Focus magnifier<select bind:value={aids.zoom}>
+                      {#each [1, 2, 4, 8] as n}<option value={n}>
+                          {n}×
+                        </option>{/each}
+                    </select>
+                  </label>
+                  <label>
+                    Peaking sensitivity · {aids.sensitivity}<input
+                      type="range"
+                      min="1"
+                      max="10"
+                      bind:value={aids.sensitivity}
+                      oninput={() => enable("Peaking")}
+                    />
+                  </label>
+                  {#if section === "Aids"}
+                    <label>
+                      Zebra threshold · {aids.threshold}%<input
+                        type="range"
+                        min="50"
+                        max="100"
+                        bind:value={aids.threshold}
+                        oninput={() => enable("Zebra")}
+                      />
+                    </label>
+                    <label>
+                      Framing guide<select bind:value={aspect}>
+                        {#each ["Off", "2.39:1", "1.85:1", "4:3", "1:1", "9:16"] as a}<option>
+                            {a}
+                          </option>{/each}
+                      </select>
+                    </label>
+                    <p>
+                      Histogram and zebra use the visible crop before LUT and
+                      B&amp;W.
+                    </p>
+                  {:else}
+                    <p>
+                      Speed 1–7 controls the simulated focus pull. Sensitivity
+                      1–5 reduces delay as it increases.
+                    </p>
+                  {/if}
+                </div>
+              {/if}
+              <div class="hist">
+                <div class="row">
+                  <h2>Histogram</h2>
+                  <div class="seg">
+                    {#each ["Luma", "RGB"] as mode}<button
+                        class={[{ enabled: rgb === (mode === "RGB") }]}
+                        onclick={() => (rgb = mode === "RGB")}
+                      >
+                        {mode}
+                      </button>{/each}
+                  </div>
+                </div>
+                {#if connected}<canvas
+                    bind:this={chart}
+                    width="560"
+                    height="160"
+                    aria-label="Live histogram"
+                  ></canvas>{:else}<p>Camera offline</p>{/if}
               </div>
-              {#if connected}<canvas
-                  bind:this={chart}
-                  width="560"
-                  height="160"
-                  aria-label="Live histogram"
-                ></canvas>{:else}<p>Camera offline</p>{/if}
-            </div>
-          {/if}
+            {/if}{/if}
         </aside>
       {/if}
     </div>
+  {:else if page === "Originals"}
+    <Originals {remote} {send} {pending} />
   {:else if page === "Presets"}
-    <p>Camera settings saved in this browser.</p>
+    <p>
+      Virtual camera settings saved in this browser. {radio
+        ? "Applying virtual presets to physical hardware is disabled."
+        : ""}
+    </p>
     <div class="tiles">
       {#each presets as p, index}
         <section class="card item">
@@ -443,7 +840,7 @@
           </p>
           <div class="line">
             <button
-              disabled={!connected}
+              disabled={!connected || radio}
               onclick={async () => {
                 if (await run("camera/settings", p.settings))
                   navigate("Monitor");
@@ -466,7 +863,7 @@
   {:else}
     <p>
       Photos and silent clips saved on the Iris server. Preview overlays stay
-      off the originals.
+      off these virtual captures. Use Originals for SD card files.
     </p>
     <div class="tiles">
       {#each files as file}
@@ -534,29 +931,36 @@
       </button>
     </form>
   {:else if modal === "Settings"}
-    <h3>Virtual camera</h3>
-    <p>
-      {camera?.source} · 960×540 at up to 12 fps. Exposure, focus and battery are
-      simulated. No physical camera is connected.
-    </p>
-    <button
-      disabled={!camera || !!camera.recording || camera.busy}
-      onclick={async () => {
-        if (await run(connected ? "camera/disconnect" : "camera/connect"))
-          dialog.close();
-      }}
-    >
-      {connected ? "Disconnect" : "Connect"}
-    </button>
-    <h3>Storage</h3>
-    <p>
-      Server library · JPEG and silent MP4. Recording stops at 5 minutes or low
-      disk space. {camera && !camera.canRecord
-        ? "Install FFmpeg to enable recording."
-        : ""}
-    </p>
+    {#if radio}<h3>Sony wireless</h3>
+      <p>
+        Only reported camera settings can be changed. Unknown codes remain
+        read-only. Movie is a toggle. Confirm recording on the body. Use the
+        Originals tab for full-resolution imports.
+      </p>
+    {:else}<h3>Virtual camera</h3>
+      <p>
+        {camera?.source} · 960×540 at up to 12 fps. Exposure, focus and battery are
+        simulated. No physical camera is connected.
+      </p>
+      <button
+        disabled={!camera || !!camera.recording || camera.busy}
+        onclick={async () => {
+          if (await run(connected ? "camera/disconnect" : "camera/connect"))
+            dialog.close();
+        }}
+      >
+        {connected ? "Disconnect" : "Connect"}
+      </button>
+      <h3>Storage</h3>
+      <p>
+        Server library · JPEG and silent MP4. Recording stops at 5 minutes or
+        low disk space. {camera && !camera.canRecord
+          ? "Install FFmpeg to enable recording."
+          : ""}
+      </p>
+    {/if}
     <h3>Shortcuts</h3>
-    <p>C · Photo　 R · Record　 G · Grid　 F · Fullscreen</p>
+    <p>{radio ? "" : "C · Photo　 R · Record　 "}G · Grid　 F · Fullscreen</p>
   {:else if modal === "Preview"}
     {#if preview.endsWith(".jpg")}<img
         class="media"

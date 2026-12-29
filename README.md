@@ -4,7 +4,9 @@
 
 ![Iris virtual monitor, neon](docs/monitor.jpg)
 
-**0.1 · Virtual camera.** Try the monitor, change exposure, save presets and record silent clips. Multiple browsers share a single camera and recording session. Choose the generated scene or point the server at a local video. The physical ZV-E10, phone and GoPro drivers are still planned.
+**0.2 · Wireless preview release.** [Set up the original ZV-E10 over Wi-Fi or Bluetooth](docs/wireless.md). The wireless drivers are experimental. A physical Sony body has not yet been tested. Without a configured camera, Iris runs the interactive virtual monitor.
+
+Use **Originals** for full-resolution SD-card files over Wi-Fi Direct and **Library** for virtual captures only. The **Audio** panel includes local input meters, a DJI Mic Mini reference and offline MP4/MOV audio inspection. The **Colour** panel supports 3D .cube preview LUTs with strength and bypass. Virtual profiles are illustrative, not calibrated Sony transforms.
 
 ## Start with Docker Compose
 
@@ -47,27 +49,22 @@ This stores captures in `backend/data` by default. Set `IRIS_DATA` to an absolut
 
 </details>
 
-## Get footage onto a laptop or NAS
+## Full-quality footage to your laptop or NAS
 
-The [transfer utility](scripts/transfer.py) needs Python 3.11+ and no packages. Run it on the **destination computer** from this repository. Replace the example paths with your own.
+Follow the [wireless transfer steps](docs/wireless.md#3-full-size-originals-from-the-card). With the camera in its card session, run this from the laptop with Python 3.11+.
 
 ```sh
-# Copy completed server files now and check again every 15 seconds
-python3 scripts/transfer.py --server http://127.0.0.1:8060 --watch 15 "$HOME/Videos/Iris"
-
-# Import originals from a mounted card or a camera in mass-storage mode
-python3 scripts/transfer.py --card /mnt/sony "$HOME/Videos/Iris/2026-12-29/Sony-A"
+python3 scripts/transfer.py --originals http://127.0.0.1:8060 "$HOME/Videos/Iris/Take-01"
 ```
 
-Omit `--watch 15` for one pass. Stop watching with Ctrl+C. Rerun after a network interruption. Use a fresh session folder for each card to keep repeated filenames separate. Import finished files only. The card command preserves the directory structure and copies supported media and XML sidecars, not a complete card image. It never writes to the card.
-
-Both modes verify SHA-256, skip identical files and stop on conflicting content. The destination must support hard links for atomic publication. For a NAS without hard links, sync to a local filesystem first. To record directly to a mounted share set `IRIS_LIBRARY` to the absolute host directory in a Compose `.env` file. Verify the mount and permissions before starting. Keep the original media until a second backup is verified. Iris never automatically deletes old recordings.
+Files are copied byte-for-byte with a size and SHA-256 check. The destination can be a mounted NAS supporting hard links. Keep the card until you verify your backups. The older --server flag is for simulated preview captures only. The --card utility is an offline file copy for a previously mounted directory.
 
 ## Development
 
 ```sh
 # With the virtual environment active and frontend built
 pip install pytest httpx
+(cd bridge && go test ./...)
 (cd backend && python -m pytest -q)
 (cd frontend && npm run check && npx playwright install chromium && npm test)
 ```

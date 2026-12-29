@@ -3,5 +3,7 @@
 **/data
 .git
 .env
+.codex
+**/*.part
 .venv
 **/__pycache__

@@ -30,3 +30,31 @@ def test_failed_checksum(tmp_path):
     with pytest.raises(ValueError):
         transfer(lambda: BytesIO(b"bad"), tmp_path / "lost", "invalid")
     assert not list(tmp_path.iterdir())
+
+
+def test_wireless_to_laptop(monkeypatch, tmp_path):
+    import hashlib, json
+    import transfer as tool
+
+    raw = bytes(range(256)) * 200
+    token = "0" * 32
+
+    def load(url, timeout):
+        if url.endswith("/originals"):
+            return BytesIO(
+                json.dumps(
+                    [{"name": "C0001.MP4", "handle": 1, "size": len(raw)}]
+                ).encode()
+            )
+        if url.endswith("/originals/1"):
+            data = BytesIO(raw)
+            data.headers = {"X-Iris-Transfer": token}
+            return data
+        assert url.endswith("/verified/" + token)
+        return BytesIO(json.dumps({"sha256": hashlib.sha256(raw).hexdigest()}).encode())
+
+    monkeypatch.setattr(tool, "urlopen", load)
+    tool.wireless("http://localhost", tmp_path)
+    assert (tmp_path / "C0001.MP4").read_bytes() == raw
+    with pytest.raises(FileExistsError):
+        tool.wireless("http://localhost", tmp_path)

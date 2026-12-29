@@ -1,0 +1,7 @@
+# Optional Linux BlueZ access for an already paired camera.
+services:
+  iris:
+    environment:
+      IRIS_BLE_ADDRESS: ${IRIS_BLE_ADDRESS:?Set the paired camera address}
+    volumes:
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro

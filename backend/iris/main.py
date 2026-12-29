@@ -2,10 +2,12 @@ import asyncio
 import hashlib
 import os
 import re
+import secrets
 import shutil
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
@@ -14,22 +16,28 @@ from fastapi.staticfiles import StaticFiles
 from .camera.drivers.clip import Clip
 from .camera.drivers.virtual import VirtualCamera
 from .camera.manager import FPS, CameraManager, filename
+from .camera.sony import Remote
 
 
 @asynccontextmanager
 async def lifespan(app):
-    global camera
+    global camera, remote
     video = os.getenv("IRIS_VIDEO")
     clip = Clip(video, FPS) if video else None
     camera = CameraManager(VirtualCamera(clip), Path(os.getenv("IRIS_DATA", "data")))
     camera.source = "Local video" if video else "Generated scene"
-    task = asyncio.create_task(camera.produce())
+    remote = Remote(camera.data)
+    tasks = [
+        asyncio.create_task(fn())
+        for fn in (camera.produce, remote.poll, remote.preview)
+    ]
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await remote.close()
         await camera.stop()
         if clip:
             clip.close()
@@ -38,6 +46,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan)
 api = "/api/v1"
 camera: CameraManager
+remote: Remote
 
 
 def same_origin(request):
@@ -178,6 +187,66 @@ def checksum(name: str):
         return {"sha256": hashlib.file_digest(f, "sha256").hexdigest()}
 
 
+@app.get(api + "/remote")
+async def remote_status():
+    return remote.state() if remote.enabled else None
+
+
+@app.post(api + "/remote/{op}")
+async def remote_command(op: str, body: dict | None = None):
+    if not remote.enabled:
+        raise HTTPException(409, "No wireless device configured")
+    return await remote.command(op, body or {})
+
+
+@app.get(api + "/remote/liveview")
+async def remote_preview():
+    if remote.mode != "wifi":
+        raise HTTPException(409, "Connect PC Remote first")
+    return StreamingResponse(
+        remote.stream(),
+        media_type="multipart/x-mixed-replace; boundary=iris",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get(api + "/originals")
+async def originals():
+    return await remote.list_files()
+
+
+@app.get(api + "/originals/{handle}")
+async def original(handle: int):
+    async with remote.lock:
+        if remote.mode != "card" or handle not in remote.files:
+            raise HTTPException(404)
+        if remote.transferring:
+            raise HTTPException(409, "One transfer at a time")
+        if remote.files[handle] != await remote.request("info", Handle=handle):
+            raise HTTPException(409, "Card changed. Refresh first.")
+        token = secrets.token_hex(16)
+        info = remote.files[handle]
+        remote.transferring = True
+        return StreamingResponse(
+            remote.read_original(handle, token),
+            media_type="application/octet-stream",
+            headers={
+                "X-Iris-Transfer": token,
+                "Content-Length": str(info["size"]),
+                "Content-Disposition": "attachment; filename*=UTF-8''"
+                + quote(info["name"], safe=""),
+                "Cache-Control": "no-store",
+            },
+        )
+
+
+@app.get(api + "/verified/{token}")
+async def verified(token: str):
+    if token not in remote.checks:
+        raise HTTPException(404)
+    return dict(sha256=remote.checks[token])
+
+
 @app.websocket(api + "/ws")
 async def events(ws: WebSocket):
     if not same_origin(ws):
@@ -189,6 +258,7 @@ async def events(ws: WebSocket):
     try:
         while True:
             state = camera.status()
+            state["remote"] = remote.state() if remote.enabled else None
             if state != previous or time.monotonic() - last > 15:
                 last = time.monotonic()
                 await ws.send_json(state)

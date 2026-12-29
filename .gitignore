@@ -10,3 +10,6 @@ playwright-report/
 data/
 .codex/
 .ruff_cache/
+
+/iris-sony
+/bridge/bridge

@@ -1,5 +1,6 @@
 export type Settings = Record<string, string>;
 export interface Status {
+  remote?: Remote | null;
   name: string;
   source: string;
   connected: boolean;
@@ -55,4 +56,35 @@ export function subscribe(receive: (s: Status | null) => void) {
     clearTimeout(timer);
     ws.close();
   };
+}
+export interface Remote {
+  mode: "wifi" | "card" | "ble" | "offline";
+  wifi: boolean;
+  card: boolean;
+  ble: boolean;
+  busy: boolean;
+  error: string;
+  previewError: string;
+  device: { model?: string; version?: string; controls?: number[] };
+  fields: {
+    Code: number;
+    Name: string;
+    Group: string;
+    Raw: string;
+    Display: string;
+    Values: Record<string, string>;
+  }[];
+}
+export async function wireless(
+  op: string,
+  body?: Record<string, number>,
+): Promise<Remote> {
+  const res = await fetch(root + "remote/" + op, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw Error(data.detail);
+  return data;
 }

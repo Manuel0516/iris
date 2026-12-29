@@ -511,3 +511,135 @@ a {
     aspect-ratio: 16/9;
   }
 }
+.sections {
+  width: 100%;
+  flex-wrap: wrap;
+}
+.sections button {
+  font-size: 0.77rem;
+  padding: 0 4px;
+  min-height: 32px;
+}
+.span {
+  grid-column: 1/-1;
+}
+.extras-panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.extras-panel > * {
+  min-width: 0;
+}
+input[type="range"] {
+  accent-color: var(--active);
+  height: 22px;
+  margin: 6px 0;
+  padding: 0;
+}
+.extras-panel input[type="file"] {
+  padding: 6px 0;
+  height: auto;
+  font-size: 12px;
+}
+.stage {
+  overflow: hidden;
+}
+.point,
+.point:hover:not(:disabled) {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  cursor: crosshair;
+  z-index: 2;
+}
+.marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #0008;
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+.safe {
+  border: 1px dashed #fffc;
+  position: absolute;
+  box-shadow: 0 0 0 900px #0006;
+  pointer-events: none;
+}
+.aid-tag {
+  position: absolute;
+  bottom: 15px;
+  left: 15px;
+  font: 12px var(--mono);
+  background: #0009;
+  padding: 5px;
+  border-radius: 4px;
+}
+.expand {
+  z-index: 3;
+}
+@media (min-width: 951px) {
+  aside.card {
+    padding: 14px 15px;
+    gap: 12px;
+  }
+  .layout:not(.wide) {
+    grid-template-columns: minmax(0, 1fr) 342px;
+  }
+  .viewer {
+    position: sticky;
+    top: 10px;
+  }
+}
+@media (max-width: 410px) {
+  .sections button {
+    font-size: 0.73rem;
+    padding: 0 3px;
+  }
+}
+.radio {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+.radio span {
+  margin-right: auto;
+  font-size: 0.86rem;
+}
+.problem {
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.loading {
+  max-width: 90%;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  nav i {
+    display: none;
+  }
+  .capture {
+    flex-wrap: wrap;
+  }
+  .capture button {
+    flex: auto;
+    min-width: 45%;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .radio {
+    margin: 0;
+  }
+  .capture button {
+    font-size: 0.8rem;
+  }
+}

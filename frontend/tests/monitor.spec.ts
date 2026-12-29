@@ -81,3 +81,131 @@ test("capture, shared recording and library", async ({ page, context }) => {
   const data = await (await page.request.get(url!)).body();
   expect(data.subarray(4, 8).toString()).toBe("ftyp");
 });
+test("virtual profiles, focus plane and LUT bypass", async ({ page }) => {
+  await page.getByText("Colour", { exact: true }).click();
+  await page.getByLabel("Picture profile").selectOption("PP8 · S-Log3 / Cine");
+  await expect(page.getByLabel("Picture profile")).toHaveValue(
+    "PP8 · S-Log3 / Cine",
+  );
+  const cube = "LUT_3D_SIZE 2\n" + "0 1 0\n".repeat(8);
+  await page.locator("input[type=file]").setInputFiles({
+    name: "green.cube",
+    mimeType: "text/plain",
+    buffer: Buffer.from(cube),
+  });
+  const pixel = () =>
+    page
+      .locator(".feed")
+      .evaluate((el: HTMLCanvasElement) =>
+        Array.from(el.getContext("2d")!.getImageData(310, 130, 1, 1).data),
+      );
+  await expect.poll(pixel).toEqual([0, 255, 0, 255]);
+  await page.getByText("Bypass LUT").click();
+  await expect.poll(pixel).not.toEqual([0, 255, 0, 255]);
+  await page.locator(".sections").getByText("Focus").click();
+  await page.getByLabel("AF area").selectOption("Spot M");
+  await page.locator(".point").click({ position: { x: 50, y: 80 } });
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get("/api/v1/camera/settings")).json())[
+          "Target X"
+        ],
+    )
+    .not.toBe("50");
+});
+test("browser microphone, stop and local MP4 metadata", async ({
+  page,
+  context,
+}) => {
+  // Headless CI has no sound devices. Feed the real AudioWorklet a known
+  // stereo Web Audio stream instead of granting access to the machine mic.
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator(),
+        gain = ctx.createGain();
+      const dest = ctx.createMediaStreamDestination();
+      gain.gain.value = 0.5;
+      osc.connect(gain).connect(dest);
+      osc.start();
+      await ctx.resume();
+      return dest.stream;
+    };
+    navigator.mediaDevices.enumerateDevices = async () => [];
+  });
+  await page.getByText("Audio", { exact: true }).click();
+  await page.getByText("Start meters").click();
+  await expect(page.locator(".stats").first()).toContainText("RMS");
+  await expect(page.locator(".stats").first()).toContainText("-6.0 peak");
+  await page.getByText("Stop metering").click();
+  await expect(page.locator(".stats")).toHaveCount(0);
+  const { execFileSync } = await import("node:child_process");
+  const buffer = execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "anullsrc=r=48000:cl=stereo",
+    "-t",
+    "0.2",
+    "-c:a",
+    "aac",
+    "-movflags",
+    "frag_keyframe+empty_moov",
+    "-f",
+    "mp4",
+    "pipe:1",
+  ]);
+  await page
+    .locator("input[type=file]")
+    .setInputFiles({ name: "test.mp4", mimeType: "video/mp4", buffer });
+  await expect(page.locator(".audio")).toContainText("48000 Hz");
+});
+test("wireless selector hides virtual controls and sends a confirmed property", async ({
+  page,
+}) => {
+  const status = await (await page.request.get("/api/v1/camera/status")).json();
+  const remote = {
+    mode: "offline",
+    wifi: true,
+    ble: true,
+    card: true,
+    device: {},
+    fields: [] as object[],
+  };
+  await page.routeWebSocket("**/api/v1/ws", (ws) =>
+    ws.send(JSON.stringify({ ...status, remote })),
+  );
+  await page.route("**/api/v1/remote/*", async (route) => {
+    const action = route.request().url().split("/").pop();
+    if (action === "wifi") {
+      remote.mode = "wifi";
+      remote.device = { model: "ZV-E10", controls: [0xd2c1] };
+      remote.fields = [
+        {
+          Name: "ISO",
+          Code: 0xd226,
+          Raw: "100",
+          Group: "Exposure",
+          Values: { 100: "100", 400: "400" },
+        },
+      ];
+    } else if (action === "set") {
+      expect(route.request().postDataJSON()).toEqual({
+        code: 0xd226,
+        value: 400,
+      });
+      Object.assign(remote.fields[0], { Raw: "400" });
+    }
+    await route.fulfill({ json: remote });
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByText("Connect Wi-Fi", { exact: true }).click();
+  await expect(page.getByText("REC toggle")).toBeDisabled();
+  await expect(page.getByText("AF", { exact: true })).toBeEnabled();
+  await page.getByLabel(/ISO · D226/).selectOption("400");
+  await expect(page.getByLabel(/ISO · D226/)).toHaveValue("400");
+  await expect(page.getByText("Virtual camera")).toHaveCount(0);
+});

@@ -8,7 +8,10 @@ export default defineConfig({
   timeout: 20000,
   use: {
     baseURL: "http://127.0.0.1:8063",
-    launchOptions: { executablePath: process.env.CHROMIUM },
+    launchOptions: {
+      args: ["--use-fake-device-for-media-stream"],
+      executablePath: process.env.CHROMIUM,
+    },
   },
   webServer: {
     command: "cd ../backend && python -m uvicorn iris.main:app --port 8063",

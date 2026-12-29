@@ -3,6 +3,10 @@ services:
     build: .
     user: "${IRIS_UID:-1000}:${IRIS_GID:-1000}"
     restart: unless-stopped
+    environment:
+      IRIS_CAMERA_IP: ${IRIS_CAMERA_IP:-}
+      IRIS_CARD_IP: ${IRIS_CARD_IP:-}
+      IRIS_LIVE_URL: ${IRIS_LIVE_URL:-}
     ports:
       - "127.0.0.1:8060:8060"
     volumes:
